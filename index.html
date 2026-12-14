@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>My Chord Sheet V1.19</title>
+    <style>
+        body { font-family: sans-serif; background: #f0f0f0; text-align: center; padding: 0; margin: 0; overflow-x: auto; }
+        .controls { 
+            background: white; padding: 15px; border-bottom: 1px solid #ccc; 
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1); position: sticky; top: 0; left: 0; z-index: 100; width: 100%; min-width: 1000px;
+        }
+        .canvas-container { position: relative; display: inline-block; margin: 20px; text-align: left; }
+        canvas { background: white; border: 1px solid #999; cursor: crosshair; display: block; }
+        
+        /* メモ欄 ＋ 左右の「-」「+」ボタン */
+        .chord-header {
+            position: absolute; display: flex; align-items: center; justify-content: center; gap: 3px;
+            transform: translateX(-50%); z-index: 10; width: 120px;
+        }
+        .chord-name-input {
+            border: 1px dashed #ccc; background: rgba(255,255,255,0.8);
+            text-align: center; font-size: 12px; font-weight: bold; width: 65px; height: 22px;
+            box-sizing: border-box;
+        }
+        .btn-space {
+            width: 20px; height: 22px; padding: 0; font-size: 11px; font-weight: bold;
+            cursor: pointer; background: #e9ecef; border: 1px solid #ced4da; border-radius: 3px;
+            display: flex; align-items: center; justify-content: center; line-height: 1;
+        }
+        .btn-space:hover { background: #dee2e6; }
+
+        /* 右側のコントロールボタン */
+        .fret-ctrl { position: absolute; display: flex; flex-direction: column; gap: 2px; z-index: 10; }
+        .fret-ctrl button { padding: 2px 4px; font-size: 9px; cursor: pointer; background: #eee; border: 1px solid #ccc; border-radius: 3px; }
+        .fret-ctrl button.btn-bar { background: #e0e0e0; font-weight: bold; }
+        .fret-ctrl button.btn-bar.active { background: #28a745; color: white; border-color: #1e7e34; }
+
+        .row-config {
+            position: absolute; display: flex; flex-direction: column; align-items: center; gap: 5px;
+            background: #fff; padding: 10px; border: 1px solid #ddd; border-radius: 8px; 
+            font-size: 11px; box-shadow: 2px 2px 5px rgba(0,0,0,0.05);
+            z-index: 5; left: 5px; width: 60px;
+        }
+        .row-config input { width: 40px; font-size: 12px; padding: 3px; text-align: center; border-radius: 4px; border: 1px solid #ccc; }
+
+        input { padding: 8px; font-size: 14px; border: 1px solid #ddd; border-radius: 4px; }
+        button { padding: 8px 15px; font-size: 14px; cursor: pointer; border: none; border-radius: 4px; font-weight: bold; margin: 2px 5px; }
+        .btn-add { background: #17a2b8; color: white; }
+        .btn-data-save { background: #007bff; color: white; }
+        .btn-data-load { background: #6c757d; color: white; }
+        .btn-save { background: #28a745; color: white; }
+        .btn-clear { background: #dc3545; color: white; }
+        .btn-print-mode { background: #6f42c1; color: white; } 
+        .btn-inst { background: #e67e22; color: white; } /* 楽器切り替えボタン */
+        
+        .info { font-size: 13px; color: #333; margin-top: 5px; font-weight: bold; line-height: 1.4; }
+
+        /* 印刷用クリーンモード */
+        body.clean-mode .controls,
+        body.clean-mode .row-config,
+        body.clean-mode .btn-space,
+        body.clean-mode .fret-ctrl {
+            display: none !important;
+        }
+        body.clean-mode .chord-name-input {
+            border: none !important;
+            background: transparent !important;
+            pointer-events: none;
+            box-shadow: none;
+        }
+        #exitCleanBar {
+            display: none;
+            position: fixed; top: 15px; right: 15px; z-index: 1000;
+            background: #343a40; color: white; padding: 10px 20px;
+            border-radius: 6px; font-weight: bold; cursor: pointer;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+        }
+        body.clean-mode #exitCleanBar {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="exitCleanBar" onclick="toggleCleanMode()">✕ 編集モードに戻る</div>
+
+    <div class="controls">
+        タイトル: <input type="text" id="tInput" value="My Chord Sheet V1.19" oninput="saveToLocal(); drawAll();">
+        <button class="btn-inst" id="instBtn" onclick="toggleInstrument()">楽器: ギター (6弦)</button>
+        <button class="btn-add" onclick="addRow()">行を追加 ＋</button>
+        <button class="btn-data-save" onclick="exportData()">データ保存</button>
+        <button class="btn-data-load" onclick="document.getElementById('fileInput').click()">データ読込</button>
+        <input type="file" id="fileInput" accept=".json" style="opacity:0; position:absolute; width:1px; height:1px; z-index:-1;" onchange="importData(event)">
+        <button class="btn-print-mode" onclick="toggleCleanMode()">🖨️ 印刷用クリーン表示</button>
+        <button class="btn-save" onclick="saveCanvas()">PNG保存</button>
+        <button class="btn-clear" onclick="resetAll()">全リセット</button>
+        <div class="info">
+            「楽器: ギター/ウクレレ」ボタンで6弦と4弦を切り替えられます。
+        </div>
+    </div>
+
+    <div class="canvas-container" id="container">
+        <canvas id="c"></canvas>
+    </div>
+
+<script>
+const FRET_COUNT = 4;   
+const FRET_WIDTH = 30;   
+const STRING_HEIGHT = 15; 
+const ROW_PANEL_WIDTH = 110; 
+const MARGIN_X = 43;     
+const MARGIN_Y = 135;    
+const PADDING_TOP = 110; 
+
+let currentStringCount = 6; // デフォルトは6弦 (ギター)
+let chordsData = [];
+
+function addRow() {
+    chordsData.push({
+        colCount: 8,
+        chords: Array.from({length: 8}, () => createEmptyChord())
+    });
+    refreshUI(); drawAll();
+}
+
+function createEmptyChord() {
+    return { 
+        name: "", 
+        marks: Array(currentStringCount).fill(""), 
+        dots: [], 
+        baseFret: 0, 
+        barline: false, 
+        spaceBefore: 0 
+    };
+}
+
+// 楽器モード（6弦 ⇄ 4弦）の切り替え
+function toggleInstrument() {
+    currentStringCount = (currentStringCount === 6) ? 4 : 6;
+    updateInstButtonText();
+
+    // すべての既存コードのマーク配列を新しい弦数に合わせてリサイズ
+    chordsData.forEach(row => {
+        row.chords.forEach(chord => {
+            if (!Array.isArray(chord.marks)) {
+                chord.marks = Array(currentStringCount).fill("");
+            } else if (chord.marks.length !== currentStringCount) {
+                chord.marks = Array(currentStringCount).fill("").map((_, i) => chord.marks[i] || "");
+            }
+            // 範囲外のドット（押弦位置）があれば削除
+            chord.dots = chord.dots.filter(d => d.s < currentStringCount);
+        });
+    });
+
+    refreshUI();
+    drawAll();
+    saveToLocal();
+}
+
+function updateInstButtonText() {
+    const btn = document.getElementById('instBtn');
+    if (btn) {
+        btn.innerText = (currentStringCount === 4) ? "楽器: ウクレレ (4弦)" : "楽器: ギター (6弦)";
+    }
+}
+
+function toggleCleanMode() {
+    document.body.classList.toggle('clean-mode');
+    refreshUI();
+}
+
+function sanitizeData() {
+    if (!Array.isArray(chordsData)) {
+        chordsData = [];
+        return;
+    }
+    if (!currentStringCount) currentStringCount = 6;
+
+    chordsData.forEach(row => {
+        if (!row || typeof row !== 'object') return;
+        if (!Array.isArray(row.chords)) row.chords = [];
+        row.colCount = row.chords.length || 8;
+        row.chords.forEach(c => {
+            if (!c) return;
+            if (c.spaceBefore === undefined || isNaN(c.spaceBefore)) c.spaceBefore = 0;
+            if (!c.name) c.name = "";
+            if (!Array.isArray(c.marks)) {
+                c.marks = Array(currentStringCount).fill("");
+            } else if (c.marks.length !== currentStringCount) {
+                c.marks = Array(currentStringCount).fill("").map((_, i) => c.marks[i] || "");
+            }
+            if (!Array.isArray(c.dots)) c.dots = [];
+        });
+    });
+}
+
+function getChordX(rIdx, cIdx) {
+    const boardWidth = FRET_WIDTH * FRET_COUNT;
+    const unitStep = boardWidth + MARGIN_X;
+    let cumulativeCols = 0;
+
+    const row = chordsData[rIdx];
+    if (!row || !row.chords) return ROW_PANEL_WIDTH;
+
+    for (let i = 0; i < cIdx; i++) {
+        const item = row.chords[i];
+        const sp = item ? (item.spaceBefore || 0) : 0;
+        cumulativeCols += 1 + sp;
+    }
+    const currentItem = row.chords[cIdx];
+    const currentSp = currentItem ? (currentItem.spaceBefore || 0) : 0;
+    cumulativeCols += currentSp;
+
+    return ROW_PANEL_WIDTH + cumulativeCols * unitStep;
+}
+
+function updateColCount(rowIndex, newVal) {
+    const row = chordsData[rowIndex];
+    if (!row) return;
+    const newCount = Math.max(1, parseInt(newVal) || 1);
+    if (newCount > row.chords.length) {
+        for(let i=row.chords.length; i<newCount; i++) row.chords.push(createEmptyChord());
+    } else {
+        row.chords = row.chords.slice(0, newCount);
+    }
+    row.colCount = newCount;
+    refreshUI(); drawAll(); saveToLocal();
+}
+
+function deleteRow(idx) {
+    if(chordsData.length <= 1) return;
+    chordsData.splice(idx, 1);
+    refreshUI(); drawAll(); saveToLocal();
+}
+
+function shiftFret(r, c, dir) {
+    if (!chordsData[r] || !chordsData[r].chords[c]) return;
+    const chord = chordsData[r].chords[c];
+    chord.baseFret = Math.max(0, (chord.baseFret || 0) + dir);
+    drawAll(); saveToLocal();
+}
+
+function toggleBarline(r, c) {
+    if (!chordsData[r] || !chordsData[r].chords[c]) return;
+    const chord = chordsData[r].chords[c];
+    chord.barline = !chord.barline;
+    refreshUI(); drawAll(); saveToLocal();
+}
+
+function changeSpace(r, c, delta) {
+    if (!chordsData[r] || !chordsData[r].chords[c]) return;
+    const chord = chordsData[r].chords[c];
+    const current = chord.spaceBefore || 0;
+    chord.spaceBefore = Math.max(0, Math.round((current + delta) * 10) / 10);
+    refreshUI(); drawAll(); saveToLocal();
+}
+
+function resetAll() {
+    if(!confirm("全てリセットしますか？")) return;
+    try {
+        localStorage.removeItem('myChordData_San_V1_19');
+        localStorage.removeItem('myChordStringCount');
+        localStorage.removeItem('myChordData_San_V1_18');
+        localStorage.removeItem('myChordData_San_V1_17');
+        localStorage.removeItem('myChordData_San_V1_16');
+        localStorage.removeItem('myChordData_San_V1_15');
+        localStorage.removeItem('myChordData_San_V1_14');
+        localStorage.removeItem('myChordData_San_V1_11');
+    } catch (e) {
+        console.warn("localStorage clear failed:", e);
+    }
+    currentStringCount = 6;
+    updateInstButtonText();
+    chordsData = []; 
+    addRow(); addRow(); 
+    saveToLocal();
+}
+
+function refreshUI() {
+    const container = document.getElementById('container');
+    document.querySelectorAll('.chord-header, .fret-ctrl, .row-config').forEach(el => el.remove());
+
+    const boardWidth = FRET_WIDTH * FRET_COUNT;
+
+    chordsData.forEach((row, rIdx) => {
+        if (!row || !row.chords) return;
+        const rowY = PADDING_TOP + rIdx * MARGIN_Y;
+
+        const config = document.createElement('div');
+        config.className = "row-config";
+        config.style.top = (rowY - 5) + "px";
+        config.innerHTML = `列数<br><input type="number" value="${row.colCount}" min="1" onchange="updateColCount(${rIdx}, this.value)">
+                            <button style="background:#ffc107; font-size:10px; padding:3px 5px; margin-top:5px; width:100%;" onclick="deleteRow(${rIdx})">行を削除</button>`;
+        container.appendChild(config);
+
+        row.chords.forEach((chord, cIdx) => {
+            if (!chord) return;
+            const x = getChordX(rIdx, cIdx);
+            const y = rowY;
+
+            const header = document.createElement('div');
+            header.className = "chord-header";
+            header.style.left = (x + boardWidth / 2) + "px";
+            header.style.top = (y - 35) + "px";
+
+            header.innerHTML = `
+                <button class="btn-space" onclick="changeSpace(${rIdx}, ${cIdx}, -0.5)" title="左へ詰める">－</button>
+                <input type="text" class="chord-name-input" value="${chord.name || ''}" oninput="chordsData[${rIdx}].chords[${cIdx}].name = this.value; drawAll(); saveToLocal();">
+                <button class="btn-space" onclick="changeSpace(${rIdx}, ${cIdx}, 0.5)" title="右へ空ける">＋</button>
+            `;
+            container.appendChild(header);
+
+            const ctrl = document.createElement('div');
+            ctrl.className = "fret-ctrl";
+            ctrl.style.left = (x + boardWidth - 2) + "px";
+            ctrl.style.top = (y + 5) + "px";
+            
+            const activeClass = chord.barline ? "active" : "";
+            ctrl.innerHTML = `
+                <button onclick="shiftFret(${rIdx}, ${cIdx}, 1)">＞</button>
+                <button onclick="shiftFret(${rIdx}, ${cIdx}, -1)">＜</button>
+                <button class="btn-bar ${activeClass}" onclick="toggleBarline(${rIdx}, ${cIdx})" title="小節線">｜</button>
+            `;
+            container.appendChild(ctrl);
+        });
+    });
+}
+
+function drawAll() {
+    const canvas = document.getElementById('c');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const boardWidth = FRET_WIDTH * FRET_COUNT;
+    
+    let maxVisualCols = 1;
+    chordsData.forEach(row => {
+        if (!row || !row.chords) return;
+        let visualCols = 0;
+        row.chords.forEach(c => {
+            if (c) visualCols += 1 + (c.spaceBefore || 0);
+        });
+        if (visualCols > maxVisualCols) maxVisualCols = visualCols;
+    });
+
+    canvas.width = Math.max(800, ROW_PANEL_WIDTH + maxVisualCols * (boardWidth + MARGIN_X) + 50);
+    canvas.height = Math.max(300, chordsData.length * MARGIN_Y + PADDING_TOP + 40);
+
+    ctx.fillStyle = "white"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "black"; ctx.font = "bold 28px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(document.getElementById('tInput').value, canvas.width / 2, 55);
+
+    chordsData.forEach((row, rIdx) => {
+        if (!row || !row.chords) return;
+        row.chords.forEach((chord, cIdx) => {
+            if (!chord) return;
+            const x = getChordX(rIdx, cIdx);
+            const y = PADDING_TOP + rIdx * MARGIN_Y;
+            drawFretboard(ctx, x, y, chord);
+        });
+    });
+}
+
+function drawFretboard(ctx, x, y, data) {
+    ctx.save();
+    const boardWidth = FRET_WIDTH * FRET_COUNT;
+    const stringCount = currentStringCount;
+    const boardHeight = STRING_HEIGHT * (stringCount - 1);
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+
+    for (let i = 0; i < stringCount; i++) {
+        ctx.beginPath(); ctx.moveTo(x, y + i * STRING_HEIGHT); ctx.lineTo(x + boardWidth, y + i * STRING_HEIGHT); ctx.stroke();
+    }
+    for (let i = 0; i <= FRET_COUNT; i++) {
+        ctx.lineWidth = (i === 0 && (data.baseFret || 0) === 0) ? 4 : 1; 
+        ctx.beginPath(); ctx.moveTo(x + i * FRET_WIDTH, y); ctx.lineTo(x + i * FRET_WIDTH, y + boardHeight); ctx.stroke();
+    }
+
+    if (data.barline) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#000";
+        const barX = x + boardWidth + (MARGIN_X / 2);
+        ctx.beginPath();
+        ctx.moveTo(barX, y - 5);
+        ctx.lineTo(barX, y + boardHeight + 5);
+        ctx.stroke();
+    }
+
+    ctx.fillStyle = "#666"; ctx.font = "10px Arial"; ctx.textAlign = "center";
+    for (let i = 0; i <= FRET_COUNT; i++) {
+        ctx.fillText(i + (data.baseFret || 0), x + i * FRET_WIDTH, y + boardHeight + 15);
+    }
+    ctx.fillStyle = "#333"; ctx.font = "bold 15px Arial"; ctx.textBaseline = "middle";
+    if (Array.isArray(data.marks)) {
+        data.marks.forEach((mark, i) => { if (mark) ctx.fillText(mark, x - 10, (y + i * STRING_HEIGHT)); });
+    }
+    ctx.fillStyle = "black";
+    if (Array.isArray(data.dots)) {
+        data.dots.forEach(d => {
+            if (d.s < stringCount) {
+                ctx.beginPath(); ctx.arc(x + (d.f - 0.5) * FRET_WIDTH, y + d.s * STRING_HEIGHT, STRING_HEIGHT/3.0, 0, Math.PI * 2); ctx.fill();
+            }
+        });
+    }
+    ctx.restore();
+}
+
+function saveToLocal() {
+    try {
+        localStorage.setItem('myChordData_San_V1_19', JSON.stringify(chordsData));
+        localStorage.setItem('myChordStringCount', currentStringCount);
+        localStorage.setItem('myChordTitle', document.getElementById('tInput').value);
+    } catch (e) {
+        console.warn("localStorage save failed:", e);
+    }
+}
+
+document.getElementById('c').addEventListener('mousedown', function(e) {
+    const rect = this.getBoundingClientRect();
+    const scaleX = this.width / rect.width; const scaleY = this.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX; const my = (e.clientY - rect.top) * scaleY;
+    const boardWidth = FRET_WIDTH * FRET_COUNT; 
+    const stringCount = currentStringCount;
+    const boardHeight = STRING_HEIGHT * (stringCount - 1);
+
+    chordsData.forEach((row, rIdx) => {
+        if (!row || !row.chords) return;
+        row.chords.forEach((data, cIdx) => {
+            if (!data) return;
+            const x = getChordX(rIdx, cIdx);
+            const y = PADDING_TOP + rIdx * MARGIN_Y;
+            if (mx >= x - 25 && mx <= x - 2 && my >= y - 10 && my <= y + boardHeight + 10) {
+                const s = Math.round((my - y) / STRING_HEIGHT);
+                if (s >= 0 && s < stringCount) {
+                    const current = data.marks[s] || "";
+                    data.marks[s] = current === "" ? "○" : (current === "○" ? "✕" : "");
+                    drawAll(); saveToLocal();
+                }
+            }
+            if (mx >= x && mx <= x + boardWidth && my >= y - 8 && my <= y + boardHeight + 8) {
+                const f = Math.ceil((mx - x) / FRET_WIDTH);
+                const s = Math.round((my - y) / STRING_HEIGHT);
+                if (f > 0 && f <= FRET_COUNT && s >= 0 && s < stringCount) {
+                    const idx = data.dots.findIndex(d => d.s === s && d.f === f);
+                    if (idx > -1) data.dots.splice(idx, 1); else data.dots.push({s, f});
+                    drawAll(); saveToLocal();
+                }
+            }
+        });
+    });
+});
+
+function exportData() {
+    const dataStr = JSON.stringify({ 
+        title: document.getElementById('tInput').value, 
+        stringCount: currentStringCount,
+        chordsData: chordsData 
+    }, null, 2);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([dataStr], {type: "application/json"}));
+    link.download = `${document.getElementById('tInput').value || 'chord_data'}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+
+function importData(event) {
+    const file = event.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        try {
+            const imported = JSON.parse(e.target.result);
+            if (imported.title) document.getElementById('tInput').value = imported.title;
+            if (imported.stringCount) {
+                currentStringCount = parseInt(imported.stringCount) || 6;
+                updateInstButtonText();
+            }
+            if (imported.chordsData) { 
+                chordsData = imported.chordsData; 
+                sanitizeData(); 
+                refreshUI(); drawAll(); saveToLocal(); 
+            }
+        } catch(e) { alert("データの形式が正しくありません"); }
+    };
+    reader.readAsText(file);
+}
+
+function saveCanvas() {
+    const link = document.createElement('a');
+    link.href = document.getElementById('c').toDataURL("image/png");
+    link.download = `${document.getElementById('tInput').value || 'chord_sheet'}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+
+// 初期化処理
+try {
+    const savedStringCount = localStorage.getItem('myChordStringCount');
+    if (savedStringCount) {
+        currentStringCount = parseInt(savedStringCount) || 6;
+    }
+    updateInstButtonText();
+
+    const saved = localStorage.getItem('myChordData_San_V1_19') || 
+                  localStorage.getItem('myChordData_San_V1_18') || 
+                  localStorage.getItem('myChordData_San_V1_17') || 
+                  localStorage.getItem('myChordData_San_V1_16') || 
+                  localStorage.getItem('myChordData_San_V1_15') || 
+                  localStorage.getItem('myChordData_San_V1_14') || 
+                  localStorage.getItem('myChordData_San_V1_11');
+
+    if (saved) {
+        chordsData = JSON.parse(saved);
+        sanitizeData();
+        document.getElementById('tInput').value = localStorage.getItem('myChordTitle') || "My Chord Sheet V1.19";
+    } else {
+        chordsData = [];
+        addRow(); addRow();
+    }
+} catch (e) {
+    console.warn("Data load warning/error:", e);
+    currentStringCount = 6;
+    updateInstButtonText();
+    chordsData = [];
+    addRow(); addRow();
+}
+
+refreshUI();
+drawAll();
+</script>
+
+</body>
+</html>
